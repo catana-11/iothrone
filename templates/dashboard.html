@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Smart Ward Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <div class="max-w-6xl mx-auto px-6 py-8">
+    <div class="flex items-center justify-between gap-4">
+      <h1 class="text-2xl md:text-3xl font-bold">Smart Hospital Ward</h1>
+      <div class="text-sm text-slate-300">
+        Server Time: <span id="serverTime" class="font-mono"></span>
+      </div>
+    </div>
+
+    <p class="text-slate-300 mt-2">
+      Live monitoring of occupancy, vitals, alerts, and nurse acknowledgments.
+    </p>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
+      <!-- Bed cards injected here -->
+      <div id="beds"></div>
+    </div>
+  </div>
+
+  <script>
+    const bedsEl = document.getElementById("beds");
+    const serverTimeEl = document.getElementById("serverTime");
+
+    function badge(text, color) {
+      return `<span class="px-2 py-1 rounded-full text-xs font-semibold ${color}">${text}</span>`;
+    }
+
+    function rgbDot(rgb) {
+      const col = `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
+      return `<span class="inline-block w-4 h-4 rounded-full ring-2 ring-white/20" style="background:${col}"></span>`;
+    }
+
+    function statusCard(bedKey, bedData, bedNo) {
+      const occ = bedData.occupied ? badge("Occupied", "bg-blue-600/30 text-blue-200 ring-1 ring-blue-500/50")
+                                  : badge("Vacant", "bg-emerald-600/30 text-emerald-200 ring-1 ring-emerald-500/50");
+
+      let alertBadge = badge("NORMAL", "bg-slate-700/40 text-slate-200 ring-1 ring-white/10");
+      if (bedData.alert === "NURSE_CALL") alertBadge = badge("NURSE CALL", "bg-yellow-600/30 text-yellow-100 ring-1 ring-yellow-500/50");
+      if (bedData.alert === "CODE_BLUE")  alertBadge = badge("CODE BLUE", "bg-red-600/30 text-red-100 ring-1 ring-red-500/50");
+
+      const temp = bedData.temperature_c !== null ? `${bedData.temperature_c.toFixed(1)} °C` : "—";
+      const hr   = bedData.heart_rate_bpm !== null ? `${bedData.heart_rate_bpm} bpm` : "—";
+
+      const buzzer = bedData.buzzer ? badge("ON", "bg-red-600/30 text-red-100 ring-1 ring-red-500/50")
+                                   : badge("OFF", "bg-slate-700/40 text-slate-200 ring-1 ring-white/10");
+
+      return `
+        <div class="bg-slate-900/60 border border-white/10 rounded-2xl p-5 shadow-lg">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <h2 class="text-xl font-bold">Bed ${bedNo}</h2>
+              <div class="flex items-center gap-2">
+                ${rgbDot(bedData.rgb)}
+                <span class="text-xs text-slate-300">RGB Status</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              ${occ}
+              ${alertBadge}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-4 mt-5">
+            <div class="bg-slate-950/40 rounded-xl p-3 border border-white/5">
+              <div class="text-xs text-slate-400">Temperature</div>
+              <div class="text-lg font-semibold mt-1">${temp}</div>
+              <div class="text-xs text-slate-500 mt-1">Last: ${bedData.last_temp_update || "—"}</div>
+            </div>
+
+            <div class="bg-slate-950/40 rounded-xl p-3 border border-white/5">
+              <div class="text-xs text-slate-400">Heart Rate</div>
+              <div class="text-lg font-semibold mt-1">${hr}</div>
+              <div class="text-xs text-slate-500 mt-1">Last: ${bedData.last_hr_update || "—"}</div>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between mt-5 gap-4">
+            <div class="text-sm text-slate-300">
+              Buzzer: ${buzzer}
+            </div>
+
+            <button
+              onclick="ackBed(${bedNo})"
+              class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 active:scale-[0.98] transition border border-white/10"
+            >
+              Acknowledge / Reset
+            </button>
+          </div>
+
+          <div class="text-xs text-slate-500 mt-4">
+            Last update: <span class="font-mono">${bedData.last_update || "—"}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    async function ackBed(bedNo) {
+      await fetch("/api/ack", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({bed: bedNo})
+      });
+    }
+
+    function render(stateObj) {
+      serverTimeEl.textContent = stateObj.server_time || "—";
+      const s = stateObj.state;
+
+      bedsEl.innerHTML = `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          ${statusCard("bed1", s.bed1, 1)}
+          ${statusCard("bed2", s.bed2, 2)}
+        </div>
+      `;
+    }
+
+    // Initial load
+    fetch("/api/state").then(r => r.json()).then(render);
+
+    // Live updates via SSE
+    const evt = new EventSource("/events");
+    evt.onmessage = (event) => {
+      try {
+        render(JSON.parse(event.data));
+      } catch (e) {}
+    };
+  </script>
+</body>
+</html>
